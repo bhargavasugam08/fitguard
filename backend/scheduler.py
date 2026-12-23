@@ -1,6 +1,6 @@
 from apscheduler.schedulers.background import BackgroundScheduler
 from database import get_all_users, get_today_summary
-from telegram_bot import send_telegram_message
+from telegram_bot import send_telegram_message, DASHBOARD_URL
 
 scheduler = BackgroundScheduler(timezone="Asia/Kolkata")
 
@@ -21,9 +21,10 @@ def send_water_reminders():
         remaining = goal - drank
         if remaining > 0:
             msg = (
-                f"Hydration check, {user['name']}! 💧\n"
-                f"You've had {drank} ml today — {remaining} ml left to hit your {goal} ml goal.\n"
-                f"Reply here after drinking (e.g. '2 glass' or '500ml')."
+                f"HYDRATION CHECK\n\n"
+                f"{user['name']}, you're at {drank} of {goal} ml.\n"
+                f"{remaining} ml to go. Stay sharp.\n\n"
+                f"Log it: {DASHBOARD_URL}"
             )
             try:
                 send_telegram_message(user["phone"], msg)
@@ -41,10 +42,10 @@ def send_food_reminder(meal_label: str):
         cals = summary["totals"]["calories"]
         goal = user.get("calorie_goal", 2200)
         msg = (
-            f"{meal_label} check-in, {user['name']}! 🍽️\n"
-            f"What did you eat? You can send exact weights (e.g. '150g paneer') "
-            f"or just normal text (e.g. '2 roti aur dal').\n"
-            f"Today so far: {cals} / {goal} kcal."
+            f"{meal_label.upper()} CHECK-IN\n\n"
+            f"{user['name']}, fuel matters. What's on your plate?\n"
+            f"Today: {cals} / {goal} kcal.\n\n"
+            f"Log it: {DASHBOARD_URL}"
         )
         try:
             send_telegram_message(user["phone"], msg)

@@ -64,18 +64,17 @@ def _handle_update(update: dict[str, Any]) -> None:
 
     if text.strip().lower().startswith("/start"):
         welcome = (
-            f"Welcome to FitGuard, {first_name}.\n"
-            f"Your ID: {user_key}\n\n"
-            "Telegram is used for reminders only.\n"
-            f"Log your meals, water, and workouts here:\n{DASHBOARD_URL}"
+            f"Welcome to FitGuard, {first_name}.\n\n"
+            "Your reminders are delivered here. Your progress is tracked on the dashboard:\n"
+            f"{DASHBOARD_URL}\n\n"
+            f"Your ID: {user_key}"
         )
         send_telegram_message(user_key, welcome)
         return
 
     redirect = (
-        "Telegram is reminders-only. "
-        "Please log your meals, water, and workouts in the FitGuard web dashboard:\n"
-        f"{DASHBOARD_URL}\n"
+        "This channel is for reminders only.\n\n"
+        f"Log your meals, water and workouts here:\n{DASHBOARD_URL}\n\n"
         f"Your ID: {user_key}"
     )
     send_telegram_message(user_key, redirect)
