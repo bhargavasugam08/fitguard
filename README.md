@@ -21,6 +21,53 @@ backend is hosted at a different URL.
 - Meal check-ins and hydration reminders sent through Telegram.
 - A fitness Q&A coach with basic health and training guardrails.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    Dashboard["Dashboard<br/>Vite"] -->|load user dashboard| Frontend["Web app entry<br/>main.jsx"]
+    Frontend -->|source dashboard| FitView["FitNote dashboard<br/>App.tsx"]
+
+    subgraph FrontendArea["DASHBOARD"]
+        FitView
+        Frontend
+    end
+
+    FitView -->|loads and updates FitNote data| API["FastAPI service<br/>main.py"]
+    Dashboard -->|send requests| API
+
+    API -->|cooking coaching| Groq["Coaching workflow<br/>groq.py"]
+    API -->|coaching and requests| Gemini["Request schemas<br/>schemas.py"]
+    API -->|route and vectorize requests| Fitness["Fitness/AI services<br/>services.py"]
+
+    subgraph CoachingArea["COACHING AND LOGGING"]
+        Groq
+        Gemini
+        Fitness
+    end
+
+    API -->|classify and add macros| Groq
+    Groq -->|generates coaching and status logs| LLM["LLM service"]
+
+    API -->|read/write user records| Supabase[("Supabase")]
+    API -->|polling and scheduled reminders| TelegramBot["Telegram bot<br/>telegram_bot.py"]
+    API -->|start reminders| Scheduler["Telegram scheduler"]
+
+    subgraph ReminderArea["REMINDERS"]
+        TelegramBot
+        Scheduler
+    end
+
+    TelegramBot -->|sends meal and hydration polling| TelegramBotRuntime["Telegram bot"]
+    TelegramBot -->|sends replies and web messages| TelegramAPI["Telegram API"]
+    Scheduler -->|send Telegram messages| TelegramAPI
+
+    API -->|store profiles and logs| Supabase
+    Fitness -->|user-profile and request records| Supabase
+
+    Dashboard -->|renders| Frontend
+```
+
 ## How to start the Telegram bot
 
 ### Use the hosted bot
