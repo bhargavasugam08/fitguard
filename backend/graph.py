@@ -1,4 +1,7 @@
-from typing import TypedDict
+import json
+import re
+import time
+from typing import Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel
@@ -16,7 +19,6 @@ from schemas import (
     IntentClassification,
     ProfileParseResult,
     WaterParseResult,
-    WorkoutParseResult,
 )
 
 
@@ -28,12 +30,58 @@ class FitState(TypedDict):
     specialist_notes: str
     reply: str
     parts: dict
+    parsed_workout: object
 
 
 class LogParts(BaseModel):
     food_log: str = ""
     water_log: str = ""
     workout_log: str = ""
+
+
+class ExerciseEntry(BaseModel):
+    exercise: str = ""
+    sets: Optional[int] = None
+    reps: Optional[int] = None
+    weight_kg: Optional[float] = None
+
+
+class ExerciseList(BaseModel):
+    is_workout: bool = False
+    exercises: list[ExerciseEntry] = []
+
+
+# Exercises waiting for details: user_id -> (saved_at, list of dicts)
+PENDING_WORKOUTS: dict = {}
+PENDING_TTL_SECONDS = 30 * 60
+
+CARDIO_PATTERN = re.compile(
+    r"\b(steps?|walk(ed|ing)?|run(ning)?|ran|jog(ged|ging)?|cycl(e|ed|ing)|swim(ming)?|swam|cardio|treadmill)\b",
+    re.IGNORECASE,
+)
+
+
+def get_pending(user_id) -> list[dict]:
+    saved_at, items = PENDING_WORKOUTS.get(user_id, (0, []))
+    return items if time.time() - saved_at < PENDING_TTL_SECONDS else []
+
+
+def parse_workout(msg: str, pending: list[dict]) -> ExerciseList:
+    return chat_structured(
+        "fit-primary",
+        "Extract every exercise or activity in the user's message as a separate item.\n"
+        "- Use null for any of sets, reps or weight_kg the user did not mention.\n"
+        "- Set weight_kg=0 only if the user says bodyweight, or the exercise normally uses no weight (push-ups, crunches, pull-ups).\n"
+        "- For walking, running, cycling, swimming or steps, keep the distance, count or duration in the exercise name (e.g. 'ran 3 km').\n"
+        "- PENDING lists exercises still missing details. If the message supplies them (even a bare number like '35 kg'), "
+        "return those items with the exact same exercise name and the new values.\n"
+        "- is_workout: true only if the message is purely about exercise or supplies pending details. "
+        "False for food, water, questions or profile updates such as body weight.\n"
+        f"PENDING: {json.dumps(pending)}",
+        msg,
+        ExerciseList,
+        temperature=0.0,
+    )
 
 
 GENERIC_WORKOUT_TERMS = {
@@ -135,6 +183,14 @@ def intent_router_node(state: FitState) -> FitState:
     if not user.get("profile_completed"):
         state["intent"] = "update_goals"
         return state
+
+    pending = get_pending(user["id"])
+    if pending:
+        parsed = parse_workout(state["message"], pending)
+        if parsed.is_workout and parsed.exercises:
+            state["intent"] = "workout_log"
+            state["parsed_workout"] = parsed
+            return state
 
     result: IntentClassification = chat_structured(
         "fit-fast",
@@ -349,84 +405,62 @@ def nutrition_agent_node(state: FitState) -> FitState:
 def workout_agent_node(state: FitState) -> FitState:
     user = state["user"]
     msg = state["message"]
-    msg_lower = msg.lower()
+    pending = get_pending(user["id"])
+    parsed = state.get("parsed_workout") or parse_workout(msg, pending)
 
-    # Handle walking / steps / cardio without demanding sets & reps
-    is_cardio_or_steps = any(
-        kw in msg_lower
-        for kw in (
-            "step",
-            "steps",
-            "walk",
-            "walked",
-            "walking",
-            "run",
-            "ran",
-            "running",
-            "jog",
-            "cycling",
-            "cycle",
-            "swim",
-            "cardio",
-            "treadmill",
-        )
-    )
+    # Merge new details into the pending exercises
+    items = {p["exercise"].lower(): dict(p) for p in pending}
+    for entry in parsed.exercises:
+        name = entry.exercise.strip()
+        new_values = {k: v for k, v in entry.model_dump().items() if v is not None}
+        new_values["exercise"] = name
+        items.setdefault(name.lower(), {}).update(new_values)
 
-    if is_cardio_or_steps:
-        log_workout(
-            user_id=user["id"],
-            raw_text=msg,
-            exercise=msg.strip(),
-            sets=1,
-            reps=1,
-            weight_kg=0.0,
-        )
-        state["action_summary"] = f"Logged activity: {msg.strip()}"
-        state["specialist_notes"] = (
-            "The user logged walking/steps or cardio. Confirm it warmly without asking for sets, reps, or weight."
-        )
-        return state
+    # A real exercise name replaces a vague placeholder such as "legs"
+    vague = GENERIC_WORKOUT_TERMS | {""}
+    if any(key not in vague for key in items):
+        items = {k: v for k, v in items.items() if k not in vague}
 
-    parsed: WorkoutParseResult = chat_structured(
-        "fit-primary",
-        "Extract the specific workout exercise name, sets, reps, and weight (in kg) from the user's message.\n"
-        "- If the user did NOT mention sets or reps, set sets=0 and reps=0.\n"
-        "- If bodyweight or weight is not specified, set weight_kg=0.",
-        msg,
-        WorkoutParseResult,
-        temperature=0.0,
-    )
+    logged, waiting, questions = [], [], []
+    for key, item in items.items():
+        name = item.get("exercise", "")
+        sets, reps, weight = item.get("sets"), item.get("reps"), item.get("weight_kg")
 
-    exercise_clean = (parsed.exercise or "").strip().lower()
-    is_incomplete = (
-        not exercise_clean
-        or exercise_clean in GENERIC_WORKOUT_TERMS
-        or parsed.sets <= 0
-        or parsed.reps <= 0
-    )
+        if CARDIO_PATTERN.search(name):
+            log_workout(user_id=user["id"], raw_text=name, exercise=name, sets=1, reps=1, weight_kg=0.0)
+            logged.append(name)
+            continue
 
-    if is_incomplete:
-        state["action_summary"] = "NOT_LOGGED_MISSING_DETAILS"
-        state["specialist_notes"] = (
-            "The user mentioned a workout without specifying the exact exercise, sets, and reps. "
-            "Do NOT say it is logged. Ask a brief, direct follow-up asking for the exercise name(s), "
-            "sets, reps, and weight (in kg, or bodyweight) so you can log it accurately."
-        )
-        return state
+        missing = []
+        if key in vague:
+            missing.append("exercise name")
+        if not sets:
+            missing.append("sets")
+        if not reps:
+            missing.append("reps")
+        if weight is None:
+            missing.append("weight (kg)")
 
-    log_workout(
-        user_id=user["id"],
-        raw_text=msg,
-        exercise=parsed.exercise,
-        sets=parsed.sets,
-        reps=parsed.reps,
-        weight_kg=parsed.weight_kg,
-    )
-    weight_str = f"{parsed.weight_kg}kg" if parsed.weight_kg > 0 else "bodyweight"
-    state["action_summary"] = (
-        f"Logged workout: {parsed.exercise} ({parsed.sets}x{parsed.reps} @ {weight_str})"
-    )
-    state["specialist_notes"] = parsed.note
+        if missing:
+            waiting.append(item)
+            questions.append(f"{name or 'workout'}: {', '.join(missing)}")
+            continue
+
+        log_workout(user_id=user["id"], raw_text=msg, exercise=name, sets=sets, reps=reps, weight_kg=weight)
+        weight_str = f"{weight}kg" if weight > 0 else "bodyweight"
+        logged.append(f"{name} ({sets}x{reps} @ {weight_str})")
+
+    if not items:
+        questions.append("workout: exercise name, sets, reps, weight (kg)")
+    PENDING_WORKOUTS[user["id"]] = (time.time(), waiting)
+
+    summary = [f"Logged workout: {', '.join(logged)}"] if logged else []
+    notes = ""
+    if questions:
+        summary.append("NOT_LOGGED_MISSING_DETAILS")
+        notes = "Ask ONLY for these missing details: " + "; ".join(questions)
+    state["action_summary"] = " | ".join(summary)
+    state["specialist_notes"] = notes
     return state
 
 
@@ -447,8 +481,9 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
         "Ignore the language of NOTES and ACTION TAKEN.\n"
         "- NEVER use technical jargon like 'NLP', 'NLP-estimated', 'AI estimate', or 'database'.\n"
         "- If ACTION TAKEN is 'ONBOARDING_INCOMPLETE', do NOT dump daily totals; just ask warmly and clearly for the missing profile details listed in NOTES.\n"
-        "- If ACTION TAKEN is 'NOT_LOGGED_MISSING_DETAILS', do NOT say anything was logged and do NOT dump daily totals. Ask for the missing exercise name(s), sets, reps, and weight.\n"
-        "- If ACTION TAKEN has several parts separated by '|', and one is 'NOT_LOGGED_MISSING_DETAILS', confirm the logged items and ask for the missing workout details.\n"
+        "- If ACTION TAKEN contains 'NOT_LOGGED_MISSING_DETAILS', ask only for the details listed in NOTES, "
+        "never for ones already given. Do not say those exercises are logged. Confirm any other logged items. "
+        "If nothing was logged, do not dump daily totals.\n"
         "- If ACTION TAKEN starts with 'Targets updated:', confirm the new targets and mention the dashboard updates automatically.\n"
         "- If an item or workout was logged, confirm it cleanly and show remaining kcal, protein, and water for today.\n"
         "- Tailor advice to the user's lifestyle/goal (normal, gym, athlete, or senior citizen).\n"
