@@ -8,7 +8,7 @@ import {
   Utensils,
 } from "lucide-react";
 
-const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8002";
+const API_BASE = import.meta.env.VITE_API_BASE || "https://fitguard.onrender.com";
 const STORAGE_KEY = "fitguard_user_id";
 
 // Strips emojis and safely renders **bold** markdown without raw asterisks
