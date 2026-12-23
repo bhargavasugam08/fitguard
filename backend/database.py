@@ -14,7 +14,16 @@ if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
 
+def normalize_phone(phone: str) -> str:
+    """Always store/lookup Telegram IDs in the format 'telegram:<chat_id>'."""
+    phone = phone.strip()
+    if phone and not phone.startswith("telegram:"):
+        phone = f"telegram:{phone}"
+    return phone
+
+
 def get_or_create_user(phone: str, name: str = "User") -> dict:
+    phone = normalize_phone(phone)
     resp = supabase.table("fit_users").select("*").eq("phone", phone).limit(1).execute()
     if resp.data:
         return resp.data[0]
@@ -27,6 +36,7 @@ def get_or_create_user(phone: str, name: str = "User") -> dict:
 
 
 def get_user_by_phone(phone: str) -> dict | None:
+    phone = normalize_phone(phone)
     resp = supabase.table("fit_users").select("*").eq("phone", phone).limit(1).execute()
     return resp.data[0] if resp.data else None
 
@@ -37,6 +47,7 @@ def get_all_users() -> list[dict]:
 
 
 def update_user_settings(phone: str, updates: dict) -> dict:
+    phone = normalize_phone(phone)
     clean = {k: v for k, v in updates.items() if v is not None}
     if not clean:
         return get_or_create_user(phone)
