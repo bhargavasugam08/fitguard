@@ -1,6 +1,7 @@
 from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
+from pydantic import BaseModel
 
 from database import (
     get_today_summary,
@@ -26,6 +27,13 @@ class FitState(TypedDict):
     action_summary: str
     specialist_notes: str
     reply: str
+    parts: dict
+
+
+class LogParts(BaseModel):
+    food_log: str = ""
+    water_log: str = ""
+    workout_log: str = ""
 
 
 GENERIC_WORKOUT_TERMS = {
@@ -141,6 +149,23 @@ def intent_router_node(state: FitState) -> FitState:
         temperature=0.0,
     )
     state["intent"] = result.intent
+
+    if result.intent in ("food_log", "water_log", "workout_log"):
+        parts: LogParts = chat_structured(
+            "fit-fast",
+            "Split the message by category, copying the user's own words:\n"
+            "- food_log: food or drinks other than plain water.\n"
+            "- water_log: plain water.\n"
+            "- workout_log: exercise, walking, running or steps.\n"
+            "Keep all items of one category together. Use an empty string for absent categories.",
+            state["message"],
+            LogParts,
+            temperature=0.0,
+        )
+        found = {k: v.strip() for k, v in parts.model_dump().items() if v.strip()}
+        if len(found) > 1:
+            state["intent"] = "multi_log"
+            state["parts"] = found
     return state
 
 
@@ -152,6 +177,8 @@ def route_by_intent(state: FitState) -> str:
         return "workout_agent"
     if intent == "update_goals":
         return "profile_agent"
+    if intent == "multi_log":
+        return "multi_log_agent"
     return "coach_agent"
 
 
@@ -402,6 +429,7 @@ def workout_agent_node(state: FitState) -> FitState:
     state["specialist_notes"] = parsed.note
     return state
 
+
 def coach_and_guardrail_agent_node(state: FitState) -> FitState:
     user = state["user"]
     summary = get_today_summary(user["id"])
@@ -413,10 +441,14 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
 
     action = state.get("action_summary", "None (Q&A)")
     sys_prompt = (
-        "You are FitGuard AI, a crisp, professional health, strength & nutrition coach (reply in English/Hinglish, max 4 short lines).\n"
+        "You are FitGuard AI, a crisp, professional health, strength & nutrition coach (max 4 short lines).\n"
+        "- LANGUAGE: Match the language of the user's MESSAGE. If it is in English, reply only in English. "
+        "If it is in Hinglish, reply in Hinglish (Roman script). "
+        "Ignore the language of NOTES and ACTION TAKEN.\n"
         "- NEVER use technical jargon like 'NLP', 'NLP-estimated', 'AI estimate', or 'database'.\n"
         "- If ACTION TAKEN is 'ONBOARDING_INCOMPLETE', do NOT dump daily totals; just ask warmly and clearly for the missing profile details listed in NOTES.\n"
         "- If ACTION TAKEN is 'NOT_LOGGED_MISSING_DETAILS', do NOT say anything was logged and do NOT dump daily totals. Ask for the missing exercise name(s), sets, reps, and weight.\n"
+        "- If ACTION TAKEN has several parts separated by '|', and one is 'NOT_LOGGED_MISSING_DETAILS', confirm the logged items and ask for the missing workout details.\n"
         "- If ACTION TAKEN starts with 'Targets updated:', confirm the new targets and mention the dashboard updates automatically.\n"
         "- If an item or workout was logged, confirm it cleanly and show remaining kcal, protein, and water for today.\n"
         "- Tailor advice to the user's lifestyle/goal (normal, gym, athlete, or senior citizen).\n"
@@ -439,12 +471,25 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
     return state
 
 
+def multi_log_node(state: FitState) -> FitState:
+    summaries, notes = [], []
+    for intent, text in state["parts"].items():
+        node = workout_agent_node if intent == "workout_log" else nutrition_agent_node
+        result = node({**state, "intent": intent, "message": text})
+        summaries.append(result["action_summary"])
+        notes.append(result["specialist_notes"] or "")
+    state["action_summary"] = " | ".join(summaries)
+    state["specialist_notes"] = " | ".join(notes)
+    return state
+
+
 def build_fit_graph():
     workflow = StateGraph(FitState)
     workflow.add_node("intent_router", intent_router_node)
     workflow.add_node("profile_agent", profile_agent_node)
     workflow.add_node("nutrition_agent", nutrition_agent_node)
     workflow.add_node("workout_agent", workout_agent_node)
+    workflow.add_node("multi_log_agent", multi_log_node)
     workflow.add_node("coach_agent", coach_and_guardrail_agent_node)
 
     workflow.set_entry_point("intent_router")
@@ -455,12 +500,14 @@ def build_fit_graph():
             "profile_agent": "profile_agent",
             "nutrition_agent": "nutrition_agent",
             "workout_agent": "workout_agent",
+            "multi_log_agent": "multi_log_agent",
             "coach_agent": "coach_agent",
         },
     )
     workflow.add_edge("profile_agent", "coach_agent")
     workflow.add_edge("nutrition_agent", "coach_agent")
     workflow.add_edge("workout_agent", "coach_agent")
+    workflow.add_edge("multi_log_agent", "coach_agent")
     workflow.add_edge("coach_agent", END)
 
     return workflow.compile()
