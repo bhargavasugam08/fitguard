@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background-color: #f4efe6;
+  color: #141413;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom vintage-ink scrollbar for the Coach Terminal */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #eae2d3;
+  border-left: 1px solid #141413;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #141413;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9e2a2b;
+}
+
+/* Crisp text selection */
+::selection {
+  background-color: #9e2a2b;
+  color: #faf6ee;
+}
