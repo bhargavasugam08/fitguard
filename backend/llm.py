@@ -10,12 +10,7 @@ load_dotenv()
 
 T = TypeVar("T", bound=BaseModel)
 
-_GROQ_KEYS = [
-    os.getenv("GROQ_API_KEY_1"),
-    os.getenv("GROQ_API_KEY_2"),
-    os.getenv("GROQ_API_KEY_3"),
-    os.getenv("GROQ_API_KEY_4"),
-]
+_GROQ_KEYS = [os.getenv(f"GROQ_API_KEY_{i}") for i in range(1, 5)]
 _GROQ_KEYS = [k for k in _GROQ_KEYS if k]
 _GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
@@ -24,18 +19,21 @@ if not _GROQ_KEYS:
 
 _MODEL_LIST = []
 for key in _GROQ_KEYS:
-    _MODEL_LIST.append(
-        {
-            "model_name": "fit-primary",
-            "litellm_params": {"model": "groq/openai/gpt-oss-120b", "api_key": key},
-        }
-    )
-    _MODEL_LIST.append(
-        {
-            "model_name": "fit-fast",
-            "litellm_params": {"model": "groq/openai/gpt-oss-20b", "api_key": key},
-        }
-    )
+    for alias, model in (
+        ("fit-primary", "groq/openai/gpt-oss-120b"),
+        ("fit-fast", "groq/openai/gpt-oss-20b"),
+    ):
+        _MODEL_LIST.append(
+            {
+                "model_name": alias,
+                "litellm_params": {
+                    "model": model,
+                    "api_key": key,
+                    "rpm": 10,
+                    "tpm": 8000,
+                },
+            }
+        )
 
 _ROUTER_FALLBACKS = []
 if _GEMINI_API_KEY:
@@ -54,7 +52,7 @@ if _GEMINI_API_KEY:
 router = Router(
     model_list=_MODEL_LIST,
     fallbacks=_ROUTER_FALLBACKS,
-    routing_strategy="simple-shuffle",
+    routing_strategy="usage-based-routing-v2",
     num_retries=2,
 )
 
