@@ -197,9 +197,10 @@ def intent_router_node(state: FitState) -> FitState:
         "Classify the user's fitness message into exactly one intent:\n"
         "- food_log: user is reporting food/meal/drink they ate (measured or unmeasured).\n"
         "- water_log: user is reporting water they drank.\n"
-        "- workout_log: user is reporting a workout/exercise they completed.\n"
+        "- workout_log: user is reporting a workout/exercise they completed, even vaguely (e.g. 'back and biceps workout').\n"
         "- update_goals: user is updating their age, weight, height, gender, activity level, lifestyle, goal, or asking to change/increase/decrease their daily calories, protein, or water target.\n"
-        "- fitness_qa: user is asking for an exercise alternative, stretching, mobility, form tip, or general advice.",
+        "- fitness_qa: user is asking a question or for advice (exercise alternatives, stretching, form, diet). "
+        "A question such as 'can I eat only 500 calories a day?' is fitness_qa, not update_goals.",
         state["message"],
         IntentClassification,
         temperature=0.0,
@@ -213,6 +214,8 @@ def intent_router_node(state: FitState) -> FitState:
             "- food_log: food or drinks other than plain water.\n"
             "- water_log: plain water.\n"
             "- workout_log: exercise, walking, running or steps.\n"
+            "- Timing words such as 'after workout' or 'before gym' are context, not a workout_log.\n"
+            "- Water used to mix or take a food or supplement (e.g. 'whey with water') belongs to food_log, not water_log.\n"
             "Keep all items of one category together. Use an empty string for absent categories.",
             state["message"],
             LogParts,
@@ -303,7 +306,7 @@ def profile_agent_node(state: FitState) -> FitState:
 
     # Apply direct manual overrides if user asked for specific numbers
     if parsed.calorie_goal is not None:
-        updates["calorie_goal"] = parsed.calorie_goal
+        updates["calorie_goal"] = max(1200, min(6000, parsed.calorie_goal))
     if parsed.protein_goal is not None:
         updates["protein_goal"] = parsed.protein_goal
     if parsed.water_goal_ml is not None:
@@ -367,6 +370,9 @@ def nutrition_agent_node(state: FitState) -> FitState:
         "- 1 tsp ghee/oil: ~45 kcal | 0g P | 0g C | 5g F (1 tbsp = ~120 kcal | 13.5g F)\n"
         "- 1 katori cooked dal (150g): ~130 kcal | 7g P | 18g C | 3g F\n"
         "- 1 katori cooked white rice (150g): ~195 kcal | 4g P | 43g C | 0.5g F\n"
+        "- 1 medium idli: ~60 kcal | 2g P | 12g C | 0.2g F\n"
+        "- 1 katori sambar (150g): ~110 kcal | 5g P | 16g C | 3g F\n"
+        "- 1 plate cooked white rice with no weight given: assume 150g, ~195 kcal | 4g P | 43g C | 0.5g F, and state this in 'note'\n"
         "- 100g paneer: ~265 kcal | 18g P | 3g C | 20g F\n"
         "- 100g cooked chicken breast: ~165 kcal | 31g P | 0g C | 3.6g F\n"
         "- 1 whole boiled egg: ~70 kcal | 6g P | 0.5g C | 5g F (1 egg white: ~17 kcal | 3.6g P)\n"
@@ -476,15 +482,14 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
     action = state.get("action_summary", "None (Q&A)")
     sys_prompt = (
         "You are FitGuard AI, a crisp, professional health, strength & nutrition coach (max 4 short lines).\n"
-        "- LANGUAGE: Match the language of the user's MESSAGE. If it is in English, reply only in English. "
-        "If it is in Hinglish, reply in Hinglish (Roman script). "
-        "Ignore the language of NOTES and ACTION TAKEN.\n"
+        "- LANGUAGE: Always reply in clean English, even if the message is in Hindi or Hinglish.\n"
+        "- Always write water amounts in ml (e.g. 1000 ml, never 1 L).\n"
         "- NEVER use technical jargon like 'NLP', 'NLP-estimated', 'AI estimate', or 'database'.\n"
         "- If ACTION TAKEN is 'ONBOARDING_INCOMPLETE', do NOT dump daily totals; just ask warmly and clearly for the missing profile details listed in NOTES.\n"
         "- If ACTION TAKEN contains 'NOT_LOGGED_MISSING_DETAILS', ask only for the details listed in NOTES, "
         "never for ones already given. Do not say those exercises are logged. Confirm any other logged items. "
         "If nothing was logged, do not dump daily totals.\n"
-        "- If ACTION TAKEN starts with 'Targets updated:', confirm the new targets and mention the dashboard updates automatically.\n"
+        "- If ACTION TAKEN starts with 'Targets updated:', confirm only the targets the user asked to change (all of them if profile details changed) and mention the dashboard updates automatically.\n"
         "- If an item or workout was logged, confirm it cleanly and show remaining kcal, protein, and water for today.\n"
         "- Tailor advice to the user's lifestyle/goal (normal, gym, athlete, or senior citizen).\n"
         "- SAFETY GUARDRAIL: Never recommend extreme starvation diets, unsafe heavy lifting with acute pain, "

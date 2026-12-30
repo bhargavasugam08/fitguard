@@ -17,3 +17,8 @@ frontend/dist/
 # Editor / OS
 .vscode/
 .DS_Store
+__pycache__/
+.pytest_cache/
+.deepeval/
+evals/results*.txt
+evals/*scores*.json
