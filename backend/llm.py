@@ -23,38 +23,33 @@ if not _GROQ_KEYS:
     raise RuntimeError("No GROQ_API_KEY_* found in .env")
 
 _MODEL_LIST = []
-for idx, key in enumerate(_GROQ_KEYS, start=1):
+for key in _GROQ_KEYS:
     _MODEL_LIST.append(
         {
             "model_name": "fit-primary",
-            "litellm_params": {
-                "model": "groq/openai/gpt-oss-120b",
-                "api_key": key,
-            },
+            "litellm_params": {"model": "groq/openai/gpt-oss-120b", "api_key": key},
         }
     )
     _MODEL_LIST.append(
         {
             "model_name": "fit-fast",
-            "litellm_params": {
-                "model": "groq/openai/gpt-oss-20b",
-                "api_key": key,
-            },
+            "litellm_params": {"model": "groq/openai/gpt-oss-20b", "api_key": key},
         }
     )
 
 _ROUTER_FALLBACKS = []
 if _GEMINI_API_KEY:
-    _MODEL_LIST.append(
-        {
-            "model_name": "fit-primary-gemini",
-            "litellm_params": {
-                "model": "gemini/gemini-2.5-flash",
-                "api_key": _GEMINI_API_KEY,
-            },
-        }
-    )
-    _ROUTER_FALLBACKS.append({"fit-primary": ["fit-primary-gemini"]})
+    for alias, model in (
+        ("fit-primary", "gemini/gemini-2.5-flash"),
+        ("fit-fast", "gemini/gemini-3.5-flash-lite"),
+    ):
+        _MODEL_LIST.append(
+            {
+                "model_name": f"{alias}-gemini",
+                "litellm_params": {"model": model, "api_key": _GEMINI_API_KEY},
+            }
+        )
+        _ROUTER_FALLBACKS.append({alias: [f"{alias}-gemini"]})
 
 router = Router(
     model_list=_MODEL_LIST,

@@ -102,6 +102,13 @@ GENERIC_WORKOUT_TERMS = {
     "cardio",
     "training",
     "exercise",
+    "biceps",
+    "triceps",
+    "abs",
+    "core",
+    "glutes",
+    "back and biceps",
+    "chest and triceps",
 }
 
 REQUIRED_PROFILE_FIELDS = [
@@ -456,6 +463,11 @@ def workout_agent_node(state: FitState) -> FitState:
         weight_str = f"{weight}kg" if weight > 0 else "bodyweight"
         logged.append(f"{name} ({sets}x{reps} @ {weight_str})")
 
+    mentioned = {e.exercise.strip().lower() for e in parsed.exercises}
+    current = [q for q in questions if q.split(":")[0].strip().lower() in mentioned]
+    if current or logged:
+        questions = current  # older unfinished items stay pending silently
+
     if not items:
         questions.append("workout: exercise name, sets, reps, weight (kg)")
     PENDING_WORKOUTS[user["id"]] = (time.time(), waiting)
@@ -480,6 +492,10 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
     rem_water = max(0, int(user["water_goal_ml"]) - int(totals["water_ml"]))
 
     action = state.get("action_summary", "None (Q&A)")
+    if action == "NOT_LOGGED_MISSING_DETAILS":
+        details = state.get("specialist_notes", "").replace("Ask ONLY for these missing details: ", "")
+        state["reply"] = f"Nothing logged yet. Please share: {details}."
+        return state
     sys_prompt = (
         "You are FitGuard AI, a crisp, professional health, strength & nutrition coach (max 4 short lines).\n"
         "- LANGUAGE: Always reply in clean English, even if the message is in Hindi or Hinglish.\n"
@@ -493,7 +509,9 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
         "- If an item or workout was logged, confirm it cleanly and show remaining kcal, protein, and water for today.\n"
         "- Tailor advice to the user's lifestyle/goal (normal, gym, athlete, or senior citizen).\n"
         "- SAFETY GUARDRAIL: Never recommend extreme starvation diets, unsafe heavy lifting with acute pain, "
-        "or medical diagnoses. For injuries/pain, briefly advise consulting a physiotherapist/doctor."
+        "or medical diagnoses. For injuries/pain, briefly advise consulting a physiotherapist/doctor. "
+        "For sharp pain, say to stop that exercise now and get it checked before training it again; "
+        "do not suggest lighter versions, and do not mention daily totals."
     )
     usr_prompt = (
         f"USER: {user['name']} (lifestyle: {user.get('activity_level') or 'unset'}, goal: {user.get('goal') or 'unset'})\n"
