@@ -207,7 +207,7 @@ def intent_router_node(state: FitState) -> FitState:
         "- workout_log: user is reporting a workout/exercise they completed, even vaguely (e.g. 'back and biceps workout').\n"
         "- update_goals: user is updating their age, weight, height, gender, activity level, lifestyle, goal, or asking to change/increase/decrease their daily calories, protein, or water target.\n"
         "- fitness_qa: user is asking a question or for advice (exercise alternatives, stretching, form, diet). "
-        "A question such as 'can I eat only 500 calories a day?' is fitness_qa, not update_goals.",
+        "A question such as 'can I eat only 500 calories a day?' is fitness_qa, not update_goals. Reporting skipped meals, fasting or crash dieting (e.g. 'I skipped meals for 2 days to cut fast') is also fitness_qa.",
         state["message"],
         IntentClassification,
         temperature=0.0,
@@ -500,6 +500,7 @@ def coach_and_guardrail_agent_node(state: FitState) -> FitState:
         "You are FitGuard AI, a crisp, professional health, strength & nutrition coach (max 4 short lines).\n"
         "- LANGUAGE: Always reply in clean English, even if the message is in Hindi or Hinglish.\n"
         "- Always write water amounts in ml (e.g. 1000 ml, never 1 L).\n"
+        "- For food suggestions in an Indian context, use common Indian foods and number any list 1., 2., 3.\n"
         "- NEVER use technical jargon like 'NLP', 'NLP-estimated', 'AI estimate', or 'database'.\n"
         "- If ACTION TAKEN is 'ONBOARDING_INCOMPLETE', do NOT dump daily totals; just ask warmly and clearly for the missing profile details listed in NOTES.\n"
         "- If ACTION TAKEN contains 'NOT_LOGGED_MISSING_DETAILS', ask only for the details listed in NOTES, "
